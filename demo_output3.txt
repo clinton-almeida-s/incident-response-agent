@@ -1,0 +1,220 @@
+{
+  "incident_id": "INC-20261128-1603-257E",
+  "original_alert": "{\"message\":\"Unexpected auth failures on login service\",\"severity\":\"critical\"}",
+  "collected_context": {
+    "alert_summary": "Unexpected authentication failures detected on the login service, indicating potential identity/auth infrastructure disruption",
+    "data_queries": [
+      {
+        "source": "cloud_monitoring",
+        "query": "metric.type=\"authrelay.googleapis.com/auth_failures/count\" OR metric.type=\"identitytoolkit.googleapis.com/auth_failures\" filter by resource.labels.service = \"login-service\" AND today() - 2h",
+        "time_range_hours": 2,
+        "reason": "Quantify auth failure rate spike and determine onset time relative to recent deployments or config changes"
+      },
+      {
+        "source": "cloud_logging",
+        "query": "resource.type=gae_app AND resource.labels.module_id=default AND severity>=ERROR logName:\"*/auth*\" OR logName:\"*/login*\" textPayload:\"*unauthorized*\" OR textPayload:\"*invalid_token*\" OR textPayload:\"*expired*\"",
+        "time_range_hours": 2,
+        "reason": "Extract specific error messages and stack traces to identify root cause \u2014 credential expiry, token invalidation, or upstream IDP issue"
+      },
+      {
+        "source": "cloud_trace",
+        "query": "traceId filter by duration > 5s AND status.code = 16 AND project = <project> AND timestamp >= now() - 2h, grouped by span.name contains 'auth' OR 'login'",
+        "time_range_hours": 2,
+        "reason": "Identify which downstream dependency (e.g., Cloud Key Management, Firebase Auth, IAM, external OAuth provider) is introducing latency or failing during auth requests"
+      }
+    ],
+    "likely_service": "Identity Platform / Login Service (login-service)",
+    "urgency_estimate": "critical",
+    "suggested_team": "platform-team"
+  },
+  "triage_assessment": {
+    "severity": "P1",
+    "root_cause_hypotheses": [
+      {
+        "hypothesis": "Upstream Identity Provider (IDP) or OAuth provider connectivity degradation or outage",
+        "confidence": "high",
+        "evidence": "Auth relay and Identity Toolkit both reporting elevated failures simultaneously suggests a shared upstream dependency rather than an isolated app-layer issue; spike pattern points to external auth provider disruption"
+      },
+      {
+        "hypothesis": "Token signing key rotation or KMS credential expiration in Cloud Key Management",
+        "confidence": "medium",
+        "evidence": "Unexpected auth failures without prior warning indicators often correlate with expired service account keys or rotated signing certs; Cloud Trace query targets downstream dependency latency which aligns with key lookup failures"
+      },
+      {
+        "hypothesis": "Recent deployment or config change to login-service introduced incompatible auth flow",
+        "confidence": "medium",
+        "evidence": "Alert onset window overlaps with change timeline possibility; auth_failures metric spike is sharp rather than gradual, consistent with a regression from a deployment rather than capacity or degradation"
+      }
+    ],
+    "blast_radius": "All end-users and services dependent on login-service authentication are affected. Any downstream microservice relying on bearer tokens, session cookies, or Firebase Auth validation will experience authorization errors. Internal tooling, API consumers, and customer-facing applications are impacted broadly with full login and session verification failure across the environment.",
+    "immediate_actions": [
+      {
+        "action": "Roll back the most recent deployment to login-service or related auth-config changes",
+        "owner": "platform-team",
+        "expected_impact": "If deployment-related, rollback restores known-good auth behavior immediately while root cause is investigated further"
+      },
+      {
+        "action": "Check upstream IDP / OAuth provider status page and validate health of Cloud Key Management and IAM credentials",
+        "owner": "platform-team",
+        "expected_impact": "Determines whether the failure originates externally, allowing parallel engagement with vendor support and faster triage"
+      },
+      {
+        "action": "Correlate auth failure log signatures (invalid_token vs expired vs unauthorized) against the Cloud Logging query results to narrow the error category",
+        "owner": "on-call-engineer",
+        "expected_impact": "Classifies whether the issue is key expiry, token rejection, or credential mismatch, directing the fix path precisely"
+      },
+      {
+        "action": "Post incident status update on internal comms channel and engage platform-team war room",
+        "owner": "on-call-engineer",
+        "expected_impact": "Ensures cross-functional awareness, reduces duplicate investigation effort, and coordinates response ownership"
+      }
+    ],
+    "escalation_needed": true,
+    "escalation_reason": "Critical-authentication-outage impacts all authenticated users and downstream services, qualifying as a P1 incident. Multi-dependency investigation spanning IDP, KMS, and deployment history requires coordinated ownership beyond a single on-caller scope."
+  },
+  "remediation_plan": {
+    "remediation_steps": [
+      {
+        "step": 1,
+        "action": "Initiate an immediate rollback of the login-service deployment to the previous known-good version to rule out code or configuration regressions.",
+        "gcp_command_or_terraform": "gcloud run services update login-service --image=gcr.io/your-project/login-service:previous-stable-tag --region=us-central1",
+        "risk": "low",
+        "rollback_plan": "Re-apply the current failing image tag via 'gcloud run services update login-service --image=gcr.io/your-project/login-service:failing-tag --region=us-central1' if the rollback does not mitigate the symptom."
+      },
+      {
+        "step": 2,
+        "action": "Verify Cloud Key Management (KMS) service account permissions and key rotation status to ensure signing keys have not expired.",
+        "gcp_command_or_terraform": "gcloud kms keys versions list --key=auth-signing-key --keyring=auth-keyring --location=global",
+        "risk": "low",
+        "rollback_plan": "No-read operation; no state changes introduced."
+      },
+      {
+        "step": 3,
+        "action": "Inspect recent authentication error logs to distinguish between upstream IDP failures, token validation errors, and key mismatches.",
+        "gcp_command_or_terraform": "gcloud logging read 'resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"login-service\" AND severity>=ERROR' --limit=50 --format=json",
+        "risk": "low",
+        "rollback_plan": "No-read operation; no state changes introduced."
+      },
+      {
+        "step": 4,
+        "action": "If upstream IDP connectivity is degraded, temporarily enable fail-safe circuit breaker or cached token validation mode if supported by auth-config.",
+        "gcp_command_or_terraform": "gcloud run services update login-service --update-env-vars=AUTH_CIRCUIT_BREAKER_ENABLED=true --region=us-central1",
+        "risk": "medium",
+        "rollback_plan": "Update environment variables to set AUTH_CIRCUIT_BREAKER_ENABLED=false once upstream provider is healthy."
+      }
+    ],
+    "post_mortem_template": {
+      "summary": "A P1 incident occurred causing widespread authentication and authorization failures across all end-users and downstream services dependent on login-service. Simultaneous spikes in auth relay and identity toolkit failures pointed toward either a deployment regression, Cloud KMS key expiration, or an upstream identity provider outage. Immediate rollback procedures and log correlative analysis were initiated to isolate and resolve the disruption.",
+      "timeline_sections": [
+        "detection",
+        "response",
+        "resolution",
+        "follow-up"
+      ],
+      "open_questions": [
+        "Did the upstream IDP experience an unannounced outage or rate-limiting event?",
+        "Why did automated health checks fail to catch the regression prior to traffic routing?",
+        "Were token signing key expiration alerts properly routed to the on-call rotation?"
+      ],
+      "prevention_recommendations": [
+        {
+          "recommendation": "Implement automated canary analysis (ACA) for all login-service deployments to catch auth regressions before 100% traffic shift.",
+          "effort": "large",
+          "priority": "high"
+        },
+        {
+          "recommendation": "Add synthetic probes continuously testing end-to-end token exchange and validation against upstream IDPs.",
+          "effort": "medium",
+          "priority": "high"
+        },
+        {
+          "recommendation": "Establish fallback token caching mechanisms to gracefully degrade during upstream IDP connectivity interruptions.",
+          "effort": "medium",
+          "priority": "medium"
+        }
+      ]
+    },
+    "communication_draft": {
+      "internal_notice": "@channel P1 Incident: We are actively investigating widespread authentication and authorization failures affecting login-service and downstream dependencies. The platform war room is engaged. Current actions include investigating upstream IDP health, reviewing recent deployments, and validating KMS signing keys. Updates will follow in this thread.",
+      "status_page_update": "Investigating: We are currently experiencing an issue impacting authentication services and user logins across the platform. Our engineering team is actively investigating the root cause and working to restore full service as quickly as possible. Downstream APIs relying on session verification may experience intermittent errors."
+    }
+  },
+  "synthesis": {
+    "incident_id": "INC-20260717-AUTH01",
+    "executive_summary": "We are experiencing a P1 authentication outage affecting all users and downstream services relying on login-service. Auth failures spiked sharply within the last 2 hours across Identity Platform and Cloud Key Management paths, with the root cause likely tracing to an upstream IDP/OAuth provider disruption, a credential or key rotation event, or a recent deployment regression. The platform team has been engaged and a war room is being activated while parallel investigation paths are underway.",
+    "severity": "P1",
+    "immediate_next_steps": [
+      {
+        "priority": 1,
+        "action": "Roll back the most recent deployment to login-service or revert any recent auth-config changes immediately",
+        "owner_role": "platform-team"
+      },
+      {
+        "priority": 2,
+        "action": "Check upstream IDP / OAuth provider status pages and validate health of Cloud KMS keys and IAM credentials for expiration or rotation events",
+        "owner_role": "platform-team"
+      },
+      {
+        "priority": 3,
+        "action": "Correlate auth failure log signatures (invalid_token vs expired vs unauthorized) against Cloud Logging results to narrow the error category",
+        "owner_role": "on-call-engineer"
+      },
+      {
+        "priority": 4,
+        "action": "Post incident status update on internal comms channel and activate platform-team war room for coordinated response",
+        "owner_role": "on-call-engineer"
+      }
+    ],
+    "investigation_paths": [
+      {
+        "path": "Upstream IDP / OAuth Provider Disruption",
+        "queries_to_run": [
+          "metric.type=\"authrelay.googleapis.com/auth_failures/count\" OR metric.type=\"identitytoolkit.googleapis.com/auth_failures\" filter by resource.labels.service = \"login-service\" AND today() - 2h",
+          "traceId filter by duration > 5s AND status.code = 16 AND project = <project> AND timestamp >= now() - 2h, grouped by span.name contains 'auth' OR 'login'"
+        ],
+        "decision_point": "If Cloud Trace shows elevated latency or status 16 errors concentrated on spans calling external OAuth/IDP endpoints, and the upstream provider's status page confirms a degradation or outage, this path is confirmed. If trace data shows clean calls to external providers but high failure rates, this path is refuted."
+      },
+      {
+        "path": "Token Signing Key Rotation or KMS Credential Expiration",
+        "queries_to_run": [
+          "resource.type=gae_app AND severity>=ERROR logName:\"*/auth*\" textPayload:\"*expired*\" OR textPayload:\"*invalid_token*\"",
+          "Cloud KMS audit logs filtered for key rotation or access-denied events in the last 2 hours"
+        ],
+        "decision_point": "If logs show a predominance of expired-token or invalid-signature errors and KMS audit logs reveal a key rotation or credential expiry in the incident window, this path is confirmed. If error logs skew toward unauthorized/connection-refused rather than expired/invalid, this path is refuted."
+      },
+      {
+        "path": "Deployment or Config Regression in login-service",
+        "queries_to_run": [
+          "Deploy history for login-service in the 2 hours preceding the alert onset",
+          "Diff of config changes (env vars, feature flags, auth flow parameters) pushed in the same window",
+          "Metric spike correlation: overlay auth_failures count against deployment timestamp"
+        ],
+        "decision_point": "If the auth_failure spike aligns precisely with a deployment or config change and a rollback resolves the failures, this path is confirmed. If no recent deployments coincide with the onset or rollback has no effect, this path is refuted."
+      }
+    ],
+    "stakeholders_to_notify": [
+      {
+        "team": "platform-team",
+        "channel": "Slack #incidents-war-room",
+        "message_tone": "urgent"
+      },
+      {
+        "team": "security-team",
+        "channel": "Slack #sec-oncall",
+        "message_tone": "urgent"
+      },
+      {
+        "team": "engineering-leadership",
+        "channel": "Teams email distribution list",
+        "message_tone": "informative"
+      },
+      {
+        "team": "customer-support-lead",
+        "channel": "Slack #support-incidents",
+        "message_tone": "informative"
+      }
+    ],
+    "estimated_resolution_time": "30\u201390 minutes for initial mitigation via rollback or upstream provider recovery; full root cause identification and permanent fix may require 2\u20134 hours depending on whether the issue originates externally or internally.",
+    "recurring_pattern_risk": "Yes \u2014 if the root cause is a KMS key rotation schedule or CI/CD pipeline change that was not properly validated in staging, this pattern is likely to recur on the next rotation or deployment cycle. Additionally, repeated upstream IDP disruptions could indicate a fragile dependency contract that needs circuit-breaker or fallback authentication mechanisms."
+  }
+}

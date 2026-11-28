@@ -1,0 +1,56 @@
+
+The Elevator Pitch (30 seconds)
+
+"I built an agentic incident response system — three specialized AI agents that process a cloud alert through a pipeline: one collects relevant data and plans queries, another triages severity and root cause hypotheses, and the third generates actionable remediation steps with real gcloud commands. It runs locally as a CLI tool in demo mode without any API keys, but I also deployed it to GCP where it listens on Pub/Sub events and pushes color-coded Slack notifications when incidents come in."
+
+---
+
+Walking Through the Architecture (when they ask "tell me more")
+
+The local piece:
+
+"It uses a multi-agent orchestration pattern — not RAG, not fine-tuning, just clean separation of concerns. Each agent is an independent class with its own prompt template and output schema. The orchestrator merges them into one structured JSON report. I added --stage flags so you can debug a single layer without rerunning the whole pipeline, and built-in sample data so anyone can clone-and-run immediately with zero config."
+
+The dual-LLM fallback:
+
+"It tries Claude first, falls back to Gemini if that key isn't set. Same pattern I used in the FinOps agent — minimal friction for anyone reviewing the code."
+
+The GCP deploy piece:
+
+"For production, I containerized it with a Cloud Run–ready Dockerfile and wrapped the entry point as a Pub/Sub message handler. The flow is: alert fires → published to a topic → Cloud Function (or Cloud Run service) triggers → orchestrator runs → report gets sent to Slack via webhook. No queue backlog, no polling, just event-driven. I wrote a deploy script so it's literally one command: sets up APIs, builds the image through Cloud Build, and deploys."
+
+---
+
+When They Ask About Design Decisions
+
+┌─────────────────────────────┬───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│          Question           │                                                        Answer                                                         │
+├─────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ Why Pub/Sub + Cloud Run     │ Cloud Run gave us environment variable injection (API keys), a proper Dockerfile, and auto-scaling 0→N — all things   │
+│ over Cloud Functions?       │ you manage manually with Gen1 functions. For portfolio purposes the architecture diagram looks cleaner too.           │
+├─────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ Why not LangChain or        │ Every agent was a ~50-line class with a single run() method. Adding a framework would've been overhead without        │
+│ AutoGen?                    │ meaningful value here — and the codebase stays readable at first glance, which matters for a portfolio piece.         │
+├─────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ How would you handle real   │ The DataCollectorAgent currently returns planned queries. Phase 2 is wiring it to google-cloud-logging and            │
+│ GCP data collection?        │ google-cloud-monitoring so it actually fetches logs and metrics from the target project instead of suggesting them.   │
+├─────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ What about cost?            │ Cloud Run scales to zero when idle. A Pub/Sub backlog during a major outage means concurrent instances kick in —      │
+│                             │ worst case maybe a few cents per incident. Totally acceptable for an incident response tool.                          │
+└─────────────────────────────┴───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+---
+
+The Resume Bullet (one-liner)
+
+"Incident Response Copilot" — Multi-agent AI pipeline (Claude/Gemini) for cloud incident triage and remediation; deployed to GCP as a Pub/Sub-triggered Cloud Run service with real-time Slack alerts. [GitHub link]
+
+---
+
+Interview Follow-Up That Shows Depth
+
+If they press further, bring this up unprompted:
+
+"One thing I learned from building this: mock modes are critical for open-source visibility. A recruiter browsing the repo shouldn't need API keys to see the system work. That's why the demo flag returns realistic structured JSON before any LLM call happens — it lets people evaluate the architecture without friction."
+
+That line alone separates you from 90% of portfolio projects that require setup just to show something running.
