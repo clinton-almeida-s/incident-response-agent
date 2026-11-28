@@ -74,12 +74,12 @@ def analyze(alert: str, sample: bool, output: str, stage: str):
     click.echo("[1/3] DataCollectorAgent — analyzing alert and planning data queries...")
     click.echo("      (Runs Cloud Logging/Monitoring query suggestions)")
     collector_result = orch._collector.run(raw_alert)
-    click.echo(f"      ✓ Urgency: {collector_result.get('urgency_estimate', 'N/A')} | Team: {collector_result.get('suggested_team', 'N/A')}")
+    click.echo(f"      [OK] Urgency: {collector_result.get('urgency_estimate', 'N/A')} | Team: {collector_result.get('suggested_team', 'N/A')}")
 
     click.echo("[2/3] TriageAgent — assessing severity and root cause hypotheses...")
     click.echo("      (Produces severity rating and immediate actions)")
     triage_result = orch._triage.run(collector_result["alert_summary"], collector_result)
-    click.echo(f"      ✓ Severity: {triage_result.get('severity', 'N/A')} | Escalation: {triage_result.get('escalation_needed', False)}")
+    click.echo(f"      [OK] Severity: {triage_result.get('severity', 'N/A')} | Escalation: {triage_result.get('escalation_needed', False)}")
 
     click.echo("[3/3] RemediationAgent — generating remediation steps and post-mortem...")
     click.echo("      (Outputs GCP commands, rollback plans, comms drafts)")
