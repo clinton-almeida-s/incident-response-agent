@@ -1,0 +1,44 @@
+============================================================
+  INCIDENT RESPONSE COPILOT — DEMO MODE
+  (No API keys required — uses built-in sample data)
+============================================================
+
+Sample alert:
+  Alert: High error rate detected in payment-api service. 5xx errors spiked to 15% over the last 10 minutes on us-central1...
+
+INFO incident_response.agent: [Orchestrator] Using claude as AI provider
+[1/3] DataCollectorAgent
+      Alert: High 5xx error rate on payment-api in us-central1
+      Urgency: CRITICAL | Likely service: Cloud Run (payment-api)
+      Queries planned: 2
+        [cloud_logging] Find specific error logs to identify failure mode
+        [cloud_monitoring] Confirm error spike and check if it correlates with deployments
+
+[2/3] TriageAgent
+      Severity: P1
+      Blast radius: All payment processing requests in us-central1. Estimated 2000 affected transactions/hour.
+      Hypothesis (high): Bad deployment rolled out 12 minutes ago introduced a bug causing unhandled exceptions
+      Hypothesis (medium): Downstream database connection pool exhaustion under load
+      Escalation: YES
+
+[3/3] RemediationAgent
+      Remediation steps: 3
+      Step 1: Roll back to previous revision
+        Command: gcloud run revisions list --service=payment-api --region=us-central1
+      Step 2: Add circuit breaker for downstream DB calls
+        Command: # Add to payment-api container image
+      Step 3: Increase Cloud Run max instances as temporary measure
+        Command: gcloud run services update payment-api --region=us-central1 --max-instances=200
+
+[Synthesis]
+      Payment API experiencing elevated 5xx errors likely caused by a recent bad deployment. Immediate rollback recommended.
+      Est. resolution: 15-30 min after rollback
+      Recurring risk: Yes - without canary gating, similar bad deploys may recur.
+
+[Communications]
+      Internal: [P1] P1 incident: payment-api returning 5xx errors. Rollback deployed at HH:MM. Investigating root cause. Status updates every 15 min in #inc-payment-api.
+      Status page: We are investigating elevated error rates on payment processing. Our team is working to restore service.
+
+[+] Demo complete. For real runs, set ANTHROPIC_API_KEY or GEMINI_API_KEY and use:
+    $ python -m incident_response analyze --sample
+    $ python -m incident_response analyze --alert '@my-alert.json'
