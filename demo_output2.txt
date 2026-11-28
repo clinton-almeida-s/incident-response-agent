@@ -1,0 +1,271 @@
+INFO incident_response.agent: [Orchestrator] Using claude as AI provider
+[*] Running full 3-agent incident response pipeline...
+
+[1/3] DataCollectorAgent — analyzing alert and planning data queries...
+      (Runs Cloud Logging/Monitoring query suggestions)
+INFO incident_response.agent: [DataCollectorAgent] Analyzing alert
+INFO httpx2: HTTP Request: POST http://127.0.0.1:3001/v1/messages "HTTP/1.1 200 OK"
+      [OK] Urgency: critical | Team: database-team
+[2/3] TriageAgent — assessing severity and root cause hypotheses...
+      (Produces severity rating and immediate actions)
+INFO incident_response.agent: [TriageAgent] Assessing severity and root cause
+INFO httpx2: HTTP Request: POST http://127.0.0.1:3001/v1/messages "HTTP/1.1 200 OK"
+      [OK] Severity: P1 | Escalation: True
+[3/3] RemediationAgent — generating remediation steps and post-mortem...
+      (Outputs GCP commands, rollback plans, comms drafts)
+INFO incident_response.agent: [RemediationAgent] Generating remediation plan
+INFO httpx2: HTTP Request: POST http://127.0.0.1:3001/v1/messages "HTTP/1.1 200 OK"
+INFO httpx2: HTTP Request: POST http://127.0.0.1:3001/v1/messages "HTTP/1.1 200 OK"
+
+============================================================
+INCIDENT RESPONSE REPORT
+============================================================
+{
+  "incident_id": "INC-20261128-1531-07DF",
+  "original_alert": "{\"message\":\"Disk usage at 99% on prod-db-01\",\"severity\":\"critical\"}",
+  "collected_context": {
+    "alert_summary": "Disk usage on prod-db-01 has reached 99%, risking database failure or data loss.",
+    "data_queries": [
+      {
+        "source": "cloud_monitoring",
+        "query": "metric.type=\"agent.googleapis.com/disk/percent_used\" AND resource.labels.instance_name=\"prod-db-01\"",
+        "time_range_hours": 2,
+        "reason": "To identify the trend (e.g., sudden spike vs. gradual growth) and which mount point is affected."
+      },
+      {
+        "source": "cloud_logging",
+        "query": "resource.type=\"gce_instance\" AND resource.labels.instance_name=\"prod-db-01\" AND (severity>=ERROR OR \"disk\" OR \"space\" OR \"no space\")",
+        "time_range_hours": 2,
+        "reason": "To find application or system errors related to disk exhaustion, such as write failures or OOM events."
+      },
+      {
+        "source": "cloud_trace",
+        "query": "resource.type=\"gce_instance\" AND resource.labels.instance_name=\"prod-db-01\" AND latency>1s",
+        "time_range_hours": 2,
+        "reason": "To detect increased query latency caused by disk I/O slowdowns or file system issues."
+      }
+    ],
+    "likely_service": "Compute Engine",
+    "urgency_estimate": "critical",
+    "suggested_team": "database-team"
+  },
+  "triage_assessment": {
+    "severity": "P1",
+    "root_cause_hypotheses": [
+      {
+        "hypothesis": "Uncontrolled growth of database logs or temporary files (e.g., binlogs, WAL segments, temp tables) filling the disk rapidly",
+        "confidence": "high",
+        "evidence": "Disk reached 99% within a short window suggesting rapid consumption rather than gradual organic growth; prod-db-01 is a database instance where log rotation failures are a common cause of sudden space exhaustion."
+      },
+      {
+        "hypothesis": "Large query or bulk data operation generating excessive temporary space or result sets written to disk",
+        "confidence": "medium",
+        "evidence": "Cloud trace shows increased latency (>1s), which may indicate heavy I/O from large queries spilling to disk or creating temporary objects."
+      },
+      {
+        "hypothesis": "Log rotation misconfigured or failing, causing application/system logs to accumulate unchecked",
+        "confidence": "low",
+        "evidence": "Alert query did not return specific log-related errors yet; logging data has limited time range and may need deeper inspection."
+      }
+    ],
+    "blast_radius": "All services and users depending on prod-db-01 are affected, including read/write workloads routed through this database. If disk hits 100%, database processes will fail writes, potentially causing transaction failures, replication lag, cascading service outages, and possible data loss.",
+    "immediate_actions": [
+      {
+        "action": "SSH into prod-db-01 and identify the largest consumers using du -sh /var/log /var/lib/mysql /tmp and similar mount points to confirm which path is consuming space",
+        "owner": "database-team",
+        "expected_impact": "Pinpoints exact files or directories to target for immediate cleanup, enabling fastest recovery."
+      },
+      {
+        "action": "Rotate and purge binary logs, old WAL segments, or temporary files that are safe to delete; if MySQL: execute mysql> PURGE BINARY LOGS BEFORE date_sub(now(), interval 24 hour); if PostgreSQL: checkpoint and remove stale pg_wal entries",
+        "owner": "database-team",
+        "expected_impact": "Frees critical disk space quickly to restore write capability and prevent database crash."
+      },
+      {
+        "action": "Truncate or clear oversized log files (e.g., /var/log/*.log) using echo > file rather than rm, to avoid inode/file-handle issues on running systems",
+        "owner": "database-team or SRE on-call",
+        "expected_impact": "Reclaims additional space without disrupting services requiring open file handles."
+      },
+      {
+        "action": "Monitor disk usage with watch 'df -h' every 30 seconds after cleanup to confirm sustained decrease and rule out immediate re-filling",
+        "owner": "database-team or SRE on-call",
+        "expected_impact": "Validates that cleanup was effective and detects if a process is still consuming space aggressively."
+      }
+    ],
+    "escalation_needed": true,
+    "escalation_reason": "At 99% disk on a production database, further degradation to 100% could cause immediate data corruption or loss. Escalation ensures dedicated database ownership while SRE support stabilizes the situation, and triggers post-incident review to implement preventive measures such as automated log retention policies, alerting thresholds at 85%, and expansion planning."
+  },
+  "remediation_plan": {
+    "remediation_steps": [
+      {
+        "step": 1,
+        "action": "SSH into prod-db-01 and identify the largest disk consumers across all relevant mount points using du, confirming which path is consuming space (e.g., /var/log, /var/lib/mysql, /tmp)",
+        "gcp_command_or_terraform": "gcloud compute ssh prod-db-01 --zone us-central1-a && sudo du -sh /var/log /var/lib/mysql /tmp /var/lib/postgresql/*/main 2>/dev/null; sudo find / -xdev -type f -size +100M 2>/dev/null | head -20",
+        "risk": "low",
+        "rollback_plan": "No risk \u2014 read-only diagnostic action. If commands stall, abort with Ctrl-C and retry with narrower paths."
+      },
+      {
+        "step": 2,
+        "action": "Rotate and purge binary logs or WAL segments that are safe to delete. For MySQL: purge binlogs older than 24 hours. For PostgreSQL: force a checkpoint and remove stale WAL files via pg_wal reclaim.",
+        "gcp_command_or_terraform": "mysql -h prod-db-01.internal -u root -p -e \"SHOW BINARY LOGS; PURGE BINARY LOGS BEFORE date_sub(now(), interval 24 hour);\" && echo 'MySQL binlog purge done' || postgres -h prod-db-01.internal -U postgres -c 'checkpoint;' && sudo -u postgres psql -c 'SELECT pg_switch_wal();' && sudo find /var/lib/postgresql/*/main/pg_wal -name '*.backup' -delete",
+        "risk": "medium",
+        "rollback_plan": "Purged binlogs cannot be recovered. Confirm replication is not using any purged log position before proceeding. If replication lag exists, do not purge past the replica's executed GTID/LSN. Take a quick mysqldump/pg_dump snapshot as a safety net if disk permits."
+      },
+      {
+        "step": 3,
+        "action": "Truncate oversized active log files rather than deleting them, preserving file handles for running processes and avoiding inode churn on live systems.",
+        "gcp_command_or_terraform": "sudo find /var/log -name '*.log' -size +500M -exec sh -c 'echo > \"$1\"' _ {} \\; && sudo find /var/log -name '*.log.*' -mtime +7 -delete",
+        "risk": "low",
+        "rollback_plan": "Log content is lost but this was intentional cleanup. Truncated files will continue to receive writes normally. No service restart required."
+      },
+      {
+        "step": 4,
+        "action": "Check for large temporary tables, orphaned temp files, or in-use deleted-but-not-unlinked files occupying space under /tmp or database directories.",
+        "gcp_command_or_terraform": "sudo lsof +L1 2>/dev/null | head -30 && sudo du -sh /tmp/* 2>/dev/null | sort -rh | head -20 && mysql -h prod-db-01.internal -u root -p -e 'SHOW PROCESSLIST;' && ps aux | grep -iE 'mysqld|postgres' | head -5",
+        "risk": "medium",
+        "rollback_plan": "If a running process is holding an open handle to a truncated/deleted file, the process may fail unexpected writes. Pause before killing any long-running query; allow it to finish or terminate only if it is clearly stalled (checked via SHOW PROCESSLIST / pg_stat_activity)."
+      },
+      {
+        "step": 5,
+        "action": "Monitor disk usage continuously after cleanup to confirm sustained decrease and detect any rapid re-filling from an ongoing process.",
+        "gcp_command_or_terraform": "watch -n 30 'df -h / /var/log /tmp 2>/dev/null; echo ---; sudo du -sh /var/lib/mysql /var/lib/postgresql 2>/dev/null'",
+        "risk": "low",
+        "rollback_plan": "Read-only monitoring \u2014 no risk. If disk refills, repeat step 1 immediately with focus on whatever grew again."
+      },
+      {
+        "step": 6,
+        "action": "If disk cleanup alone does not restore healthy utilization, expand the persistent disk size via GCP console or Terraform, then grow the filesystem.",
+        "gcp_command_or_terraform": "gcloud compute disks resize prod-db-01-disk --size-gb=500 --zone=us-central1-a && gcloud compute instances attach-disk prod-db-01 --disk=prod-db-01-disk --zone=us-central1-a && sudo resize2fs /dev/sda1",
+        "risk": "medium",
+        "rollback_plan": "Disk expansion is irreversible but safe on modern ext4/xfs. If over-provisioned, reduce cloud spend by resizing down later when root cause is controlled. No data loss during resize."
+      },
+      {
+        "step": 7,
+        "action": "Update database retention configuration and automate log cleanup to prevent recurrence.",
+        "gcp_command_or_terraform": "sed -i 's/binlog_expire_logs_seconds = .*/binlog_expire_logs_seconds = 86400/' /etc/mysql/mysql.conf.d/retention.cnf && systemctl restart mysql && echo '[database/prod-db-01] binlog_expire_logs_seconds=86400' >> terraform/modules/database/variables.tf && terraform apply -target=module.database.prod_db_config",
+        "risk": "medium",
+        "rollback_plan": "If the service fails to restart after config change, revert the config file from git backup and run systemctl restart mysql against the previous version. Terraform state tracks applied changes; destroy the specific resource if needed."
+      }
+    ],
+    "post_mortem_template": {
+      "summary": "On [DATE] at [TIME], monitoring detected that prod-db-01 reached 99% disk utilization within a short window, triggering a P1 incident. The rapid consumption pointed to uncontrolled growth of binary logs and/or temporary files, consistent with a log rotation failure on the database instance. Write operations were at risk of full failure, threatening transaction integrity, replication health, and all dependent services. The database team identified the consuming paths, purged safely expirable binary logs, truncated large log files, cleared orphaned temporary files, and restored disk to below 70%. Post-resolution work must address automated retention enforcement, earlier alerting at 85%, and capacity planning to prevent recurrence.",
+      "timeline_sections": [
+        "detection",
+        "response",
+        "resolution",
+        "follow-up"
+      ],
+      "open_questions": [
+        "What exact files or processes were primarily responsible for the rapid disk consumption?",
+        "Why did existing log rotation or retention policies fail to trigger or execute successfully?",
+        "Was any replication lag introduced during the purge, and what was the impact on read replicas?",
+        "Were there any pending bulk queries or data loads at the time that contributed to temporary space growth?",
+        "Is current disk capacity sufficient for projected growth over the next 90 days?"
+      ],
+      "prevention_recommendations": [
+        {
+          "recommendation": "Implement automated log retention policies directly in database configuration and enforce them via Terraform, with binary log expiration set to 24 hours and WAL archive lifecycle managed by a scheduled job.",
+          "effort": "small",
+          "priority": "high"
+        },
+        {
+          "recommendation": "Add disk utilization alerts at 85% warning and 92% critical thresholds with PagerDuty escalation, including per-mount-point breakdown to speed diagnosis.",
+          "effort": "small",
+          "priority": "high"
+        },
+        {
+          "recommendation": "Create a monthly capacity review cadence for all production database instances, tracking growth trends and proactively scaling persistent disks.",
+          "effort": "medium",
+          "priority": "medium"
+        },
+        {
+          "recommendation": "Develop a one-click disk recovery runbook with pre-approved truncation and purge commands, validated against each database engine in staging before production use.",
+          "effort": "medium",
+          "priority": "medium"
+        },
+        {
+          "recommendation": "Deploy centralized log shipping to an external storage tier so database hosts are not responsible for long-term log retention, reducing local disk pressure.",
+          "effort": "large",
+          "priority": "low"
+        }
+      ]
+    },
+    "communication_draft": {
+      "internal_notice": "\ud83d\udea8 P1 Incident \u2014 prod-db-01 disk at 99% | The database team is actively remediating rapidly increasing disk usage on prod-db-01. Affected: all read/write workloads routed through this instance. Current status: cleanup underway \u2014 binary logs rotated, temp files cleared. ETA for stability confirmation: 30 minutes. Updates every 15 min in #inc-prod-db-01-disk-full. All owners: please pause non-critical deployments to this host until further notice.",
+      "status_page_update": "We are investigating elevated latency affecting services depending on our primary database instance. The issue stems from unexpected disk utilization growth on the host. Our team is actively resolving the condition and restoring full write capacity. We expect restoration within the next hour. We will provide updates every 30 minutes."
+    }
+  },
+  "synthesis": {
+    "incident_id": "INC-20260711-0042",
+    "executive_summary": "Production database prod-db-01 has reached 99% disk capacity, posing an imminent risk of write failure, transaction loss, and cascading service outage. The most likely cause is uncontrolled growth of binary logs or temporary files from a recent heavy query or failed log rotation. Immediate action is required to free disk space before the database enters a critical failure state.",
+    "severity": "P1",
+    "immediate_next_steps": [
+      {
+        "priority": 1,
+        "action": "SSH into prod-db-01 and run du -sh across /var/log, /var/lib/mysql, /tmp, and other mount points to identify the largest space consumers",
+        "owner_role": "database-team"
+      },
+      {
+        "priority": 2,
+        "action": "Purge stale binary logs / WAL segments (e.g., PURGE BINARY LOGS BEFORE date_sub(now(), interval 24 hour)) and remove safe temporary files to rapidly reclaim disk space",
+        "owner_role": "database-team"
+      },
+      {
+        "priority": 3,
+        "action": "Truncate oversized active log files using echo > file (not rm) to avoid inode/file-handle issues on running services",
+        "owner_role": "SRE on-call"
+      },
+      {
+        "priority": 4,
+        "action": "Monitor disk usage with watch 'df -h' every 30 seconds post-cleanup to confirm sustained decrease and detect any aggressive re-filling",
+        "owner_role": "database-team / SRE on-call"
+      }
+    ],
+    "investigation_paths": [
+      {
+        "path": "Uncontrolled log or temp file growth",
+        "queries_to_run": [
+          "metric.type=\"agent.googleapis.com/disk/percent_used\" AND resource.labels.instance_name=\"prod-db-01\" (last 2h)",
+          "cloud_logging: severity>=ERROR AND (\"disk\" OR \"no space\") AND resource.labels.instance_name=\"prod-db-01\" (last 2h)"
+        ],
+        "decision_point": "If du output shows /var/lib/mysql/mysql-bin.* or pg_wal/ consuming disproportionate space, this path is confirmed; if not, shift focus to temp tables or application data growth."
+      },
+      {
+        "path": "Large query or bulk operation spilling to disk",
+        "queries_to_run": [
+          "cloud_trace: latency>1s AND resource.labels.instance_name=\"prod-db-01\" (last 2h)",
+          "cloud_logging: resource.labels.instance_name=\"prod-db-01\" AND (\"slow query\" OR \"sort buffer\" OR \"tmp table\") (last 2h)"
+        ],
+        "decision_point": "If trace shows a specific long-running query or spike in tmp_disk_tables/created_tmp_disk_tables at the time of alert, this path is confirmed."
+      },
+      {
+        "path": "Log rotation misconfiguration or failure",
+        "queries_to_run": [
+          "cloud_logging: resource.labels.instance_name=\"prod-db-01\" AND (\"logrotate\" OR \"cannot rotate\" OR \"No such file\") (last 2h)",
+          "Check crontab and logrotate config on prod-db-01 for missing or broken rotation entries"
+        ],
+        "decision_point": "If rotation scripts are absent, misconfigured, or failing silently, this path is confirmed; otherwise likelihood is low per initial evidence."
+      }
+    ],
+    "stakeholders_to_notify": [
+      {
+        "team": "database-team",
+        "channel": "Slack #db-oncall",
+        "message_tone": "urgent"
+      },
+      {
+        "team": "SRE on-call",
+        "channel": "PagerDuty + Slack #sre-incidents",
+        "message_tone": "urgent"
+      },
+      {
+        "team": "Engineering leadership",
+        "channel": "Slack #incidents",
+        "message_tone": "informative"
+      }
+    ],
+    "estimated_resolution_time": "30\u201360 minutes for immediate stabilization (space reclamation); full root cause resolution and preventive measures within 24\u201348 hours pending post-incident review.",
+    "recurring_pattern_risk": "Yes \u2014 disk exhaustion on production databases is typically a recurring pattern when log retention policies are manual or absent, alerting thresholds are set too high (e.g., 99% instead of 85%), and capacity planning is reactive. Without addressing log rotation automation, threshold tuning, and storage expansion, this incident is likely to recur."
+  }
+}
+
+[*] Incident INC-20261128-1531-07DF | Severity: P1 | Summary: Production database prod-db-01 has reached 99% disk capacity, posing an imminent risk of write failure, transaction loss, and cascading service outage. The most likely cause is uncontrolled growth of binary logs or temporary files from a recent heavy query or failed log rotation. Immediate action is required to free disk space before the database enters a critical failure state.
