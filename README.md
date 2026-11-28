@@ -38,6 +38,10 @@ Each agent is an independent class with its own prompt template, client abstract
 # Install dependencies
 pip install -r requirements.txt
 
+# Configure API keys (copy .env.example and set your key)
+cp .env.example .env
+# Edit .env and paste your ANTHROPIC_API_KEY
+
 # Run demo with sample data (no API keys required)
 python -m incident_response demo
 
