@@ -1,0 +1,23 @@
+INFO incident_response.agent: [Orchestrator] Using claude as AI provider
+[*] Running full 3-agent incident response pipeline...
+
+[1/3] DataCollectorAgent — analyzing alert and planning data queries...
+      (Runs Cloud Logging/Monitoring query suggestions)
+INFO incident_response.agent: [DataCollectorAgent] Analyzing alert
+INFO httpx2: HTTP Request: POST http://127.0.0.1:3001/v1/messages "HTTP/1.1 200 OK"
+      [OK] Urgency: critical | Team: platform-team
+[2/3] TriageAgent — assessing severity and root cause hypotheses...
+      (Produces severity rating and immediate actions)
+INFO incident_response.agent: [TriageAgent] Assessing severity and root cause
+INFO httpx2: HTTP Request: POST http://127.0.0.1:3001/v1/messages "HTTP/1.1 200 OK"
+      [OK] Severity: P1 | Escalation: True
+[3/3] RemediationAgent — generating remediation steps and post-mortem...
+      (Outputs GCP commands, rollback plans, comms drafts)
+INFO incident_response.agent: [RemediationAgent] Generating remediation plan
+INFO anthropic._base_client: Retrying request to /v1/messages in 0.491932 seconds
+INFO httpx2: HTTP Request: POST http://127.0.0.1:3001/v1/messages "HTTP/1.1 200 OK"
+INFO httpx2: HTTP Request: POST http://127.0.0.1:3001/v1/messages "HTTP/1.1 200 OK"
+
+[+] Report saved to: demo_output3.txt
+
+[*] Incident INC-20261128-1558-22CE | Severity: P1 | Summary: The login service is experiencing critical authentication failures, blocking all user sign\u2011ins and causing a full application outage. Early indicators suggest either an upstream identity\u2011provider issue, a potential credential\u2011stuffing attack, or a backend dependency failure. Immediate investigation and containment are underway.

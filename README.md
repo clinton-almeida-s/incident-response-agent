@@ -55,11 +55,25 @@ python -m incident_response analyze --stage triage --alert @my-alert.json
 python -m incident_response analyze --alert @my-alert.json --output report.json
 ```
 
-## Sample Alert
+## Sample Scenarios
 
 The built-in demo simulates a realistic GCP incident:
 
 > *"High error rate detected in payment-api service. 5xx errors spiked to 15% over the last 10 minutes on us-central1."*
+
+Plus three ready-to-run alert scenarios covering distinct failure classes:
+
+| Scenario | Alert | Output | Result |
+|----------|-------|--------|--------|
+| **CPU spike** (VM) | `test-alert.json` — `{"message":"CPU spike on vm-01","severity":"high"}` | `demo_output.txt` | P1 — scaling pressure, gcloud compute remediation |
+| **Disk full** (DB) | `test-alert2.json` — `{"message":"Disk usage at 99% on prod-db-01","severity":"critical"}` | `demo_output2.txt` | P1 — capacity exhaustion, volume expansion + failover plan |
+| **Auth outage** (IDP) | `test-alert3.json` — `{"message":"Unexpected auth failures on login service","severity":"critical"}` | `demo_output3.txt` | P1 — credential-stuffing / IDP failure, containment + rollback steps |
+
+Run any of them:
+
+```bash
+python -m incident_response analyze --alert @test-alert2.json
+```
 
 Expected output includes:
 - **Data queries** for Cloud Logging and Monitoring
@@ -71,11 +85,12 @@ Expected output includes:
 
 ```bash
 python -m pytest tests/ -v
-# 9 tests covering:
+# 15 tests covering:
 #   - Each agent's prompt construction and output structure
 #   - Orchestrator pipeline coordination
 #   - Error handling (no providers configured)
 #   - CLI command execution
+#   - GCP Pub/Sub handler and Slack notifications
 ```
 
 ## Extending This

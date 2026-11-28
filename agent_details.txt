@@ -54,3 +54,46 @@ If they press further, bring this up unprompted:
 "One thing I learned from building this: mock modes are critical for open-source visibility. A recruiter browsing the repo shouldn't need API keys to see the system work. That's why the demo flag returns realistic structured JSON before any LLM call happens — it lets people evaluate the architecture without friction."
 
 That line alone separates you from 90% of portfolio projects that require setup just to show something running.
+
+
+
+
+------------
+
+Interview Talking Points — Incident Response Agent + GCP Deploy
+
+Opening (if they ask "what's this project?")
+
+"This is an agentic incident response copilot I built end-to-end. It takes a raw cloud alert — like 'CPU spike' or 'auth failures' — and runs it through a three-agent pipeline: DataCollectorAgent plans Cloud Logging/Monitoring queries, TriageAgent assigns severity and root cause hypotheses, and RemediationAgent generates actionable gcloud commands with rollback plans and comms drafts. The whole thing outputs structured JSON so other tools can consume it."
+
+The GCP part (when they ask about deployment)
+
+"For production I containerized it and deployed to Cloud Run as a Pub/Sub event handler. So when an alert hits our topic — say from Cloud Monitoring or a custom watcher — the function triggers automatically, runs the full pipeline, and posts a color-coded Slack notification to #incidents. One deploy script does everything: enables APIs, builds the Docker image via Cloud Build, sets env vars for API keys and webhook URLs, and deploys to managed Cloud Run with auto-scaling from 0."
+
+Key strengths to highlight
+
+┌─────────────────────────────────────┬───────────────────────────────────────────────────────────────────────────────┐
+│           What to mention           │                               Why it impresses                                │
+├─────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────┤
+│ Multi-agent orchestration           │ Shows systems thinking — not just one LLM call, but composed reasoning stages │
+├─────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────┤
+│ Dual LLM fallback (Claude ↔ Gemini) │ Practical resilience; cost-aware without needing two accounts                 │
+├─────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────┤
+│ Demo mode with zero config          │ Every recruiter can run it in 30 seconds — portfolio visibility matters       │
+├─────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────┤
+│ JSON-structured outputs per stage   │ Machine-parsable = CI/CD ready; shows ops mindset                             │
+├─────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────┤
+│ Pub/Sub → Cloud Run architecture    │ Production-grade pattern, not just a local script                             │
+├─────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────┤
+│ Slack notifications by severity     │ Real observability integration, color-coded alerts                            │
+├─────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────┤
+│ Tests cover both logic and infra    │ 15 tests including mock-based Cloud Function handler tests                    │
+└─────────────────────────────────────┴───────────────────────────────────────────────────────────────────────────────┘
+
+If they probe deeper
+
+"The thing I learned most from building this was that demo mode is critical for open-source visibility. A recruiter shouldn't need API keys to see the system work — that's why I made every agent return realistic sample data before any LLM call. Phase 2 I'm working on is wiring DataCollectorAgent to actual Cloud Logging/Monitoring APIs so it fetches real metrics instead of planning queries."
+
+Resume bullet
+
+"Incident Response Copilot" — Multi-agent AI pipeline (Claude/Gemini) for cloud incident triage and remediation; deployed to GCP as a Pub/Sub-triggered Cloud Run service with real-time Slack alerts. [GitHub link]
