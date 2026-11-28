@@ -81,9 +81,71 @@ python -m pytest tests/ -v
 ## Extending This
 
 - **Add real GCP integration**: Connect `DataCollectorAgent` to actual Cloud Logging/Monitoring APIs using `google-cloud-logging` and `google-cloud-monitoring`
-- **Add Slack/Teams notification agent**: New stage that formats and sends the communication draft
 - **Multi-cloud support**: Abstract alert format to work with AWS CloudWatch and Azure Monitor alerts
 - **Web dashboard**: Streamlit app showing incident timeline and agent reasoning
+
+## GCP Deployment (Pub/Sub → Cloud Run)
+
+Zero-config local testing; deploy to GCP with a single script when ready.
+
+### Prerequisites
+
+```bash
+# Install gcloud CLI, authenticate, set your project
+gcloud auth login
+gcloud config set project YOUR_PROJECT_ID
+```
+
+### Quick Deploy
+
+```powershell
+# PowerShell
+$env:PROJECT_ID="your-gcp-project-id"
+.\deploy-gcp.ps1
+```
+
+```bash
+# Bash / Git Bash
+PROJECT_ID=your-gcp-project-id ./deploy-gcp.sh
+```
+
+The script enables required APIs, builds the Docker image via Cloud Build, and deploys to Cloud Run managed (auto-scales 0→5 instances).
+
+### Optional: Slack Notifications
+
+```bash
+# Add SLACK_WEBHOOK_URL to .env or pass as env var during deploy
+export SLACK_WEBHOOK_URL="https://hooks.slack.com/services/XXX/YYY/ZZZ"
+```
+
+P1/P2 incidents post a color-coded card to your Slack channel automatically.
+
+### Create the Event Pipeline
+
+```bash
+# Create topic
+gcloud pubsub topics create incident-alerts --project=$PROJECT_ID
+
+# Bind trigger (the Cloud Run service account gets invoked on publish)
+gcloud run services add-iam-policy-binding incident-response-agent \
+    --member=allUsers --role=roles/run.invoker \
+    --platform managed --region us-central1 --project=$PROJECT_ID
+
+# Publish a test alert
+gcloud pubsub topics publish incident-alerts \
+    --message='{"message":"CPU spike on vm-01","severity":"high"}' \
+    --project=$PROJECT_ID
+```
+
+### Test Locally (No Cloud Required)
+
+```bash
+python -m incident_response.gcp_handler '{"message":"test alert","severity":"high"}'
+```
+
+Returns the full incident report JSON — useful for debugging before deploying.
+
+---
 
 ## Why This Stands Out
 
